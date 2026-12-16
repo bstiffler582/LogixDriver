@@ -130,6 +130,7 @@ namespace Logix.Tags
                 StructType structType => structType.Members.ToDictionary(
                     m => m.Name,
                     m => ResolveValue(buffer, m.Type, offset + m.Offset, m.BitOffset)),
+                UnresolvedType unresolved => throw new NotSupportedException($"Type {unresolved.Name} can't be read: its template couldn't be read. {unresolved.Reason}"),
                 var other => throw new NotSupportedException($"Type {other.Name} can't be read.")
             };
         }
@@ -169,6 +170,8 @@ namespace Logix.Tags
                         WriteTagBuffer(buffer, m.Type, memberValue!, offset + m.Offset, m.BitOffset);
                     }
                     break;
+                case UnresolvedType unresolved:
+                    throw new NotSupportedException($"Type {unresolved.Name} can't be written: its template couldn't be read. {unresolved.Reason}");
                 case var other:
                     throw new NotSupportedException($"Type {other.Name} can't be written.");
             }

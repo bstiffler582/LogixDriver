@@ -53,10 +53,30 @@ namespace Logix.Tags
             closures.Clear();
         }
 
+        // A template the controller refuses, or one that doesn't decode, becomes an UnresolvedType
+        // (cached like any other type) so it fails only the paths that need it, not every load that
+        // passes it. Connection errors still throw: they aren't about this template, and an
+        // uncached failure is retried on the next call.
         private async Task<LogixType> FetchAsync(ushort templateId)
         {
-            var data = await reader.ReadRawAsync($"@udt/{templateId}").ConfigureAwait(false);
-            return Build(decoder.DecodeUdtMeta(data));
+            byte[] data;
+            try
+            {
+                data = await reader.ReadRawAsync($"@udt/{templateId}").ConfigureAwait(false);
+            }
+            catch (NativeTagException ex) when (!ex.IsConnectionError)
+            {
+                return new UnresolvedType(templateId, ex.Message);
+            }
+
+            try
+            {
+                return Build(decoder.DecodeUdtMeta(data));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or InvalidOperationException)
+            {
+                return new UnresolvedType(templateId, $"@udt/{templateId}: template couldn't be decoded ({ex.Message})");
+            }
         }
 
         internal static LogixType Build(UdtTemplate template)

@@ -126,5 +126,20 @@ namespace LogixDriver.Tests
             Assert.Throws<ArgumentException>(() => resolver.WriteTagBuffer(new byte[8], bits.Type, new bool[3]));
             Assert.Throws<ArgumentException>(() => resolver.WriteTagBuffer(new byte[8], bits.Type, "abc"));
         }
+
+        [Fact]
+        public async Task UnresolvedTypesCantBeReadOrWritten()
+        {
+            var plc = SampleController.Create().Fail(StepTemplate, libplctag.Status.ErrorNoData);
+            var tag = await new TagDirectory(plc).ResolveAsync("Recipes[3]");
+            var buffer = RecipeBytes(true, false, 1f, 2, 3, 0);
+
+            var read = Assert.Throws<NotSupportedException>(() => resolver.ResolveValue(buffer, tag.Type));
+            var write = Assert.Throws<NotSupportedException>(() => resolver.WriteTagBuffer(buffer, tag.Type,
+                new Dictionary<string, object> { ["Enable"] = true, ["Done"] = false, ["Temp"] = 1f, ["Step"] = new Dictionary<string, object>(), ["Flags"] = new bool[32] }));
+
+            Assert.Contains("ErrorNoData", read.Message);
+            Assert.Contains("ErrorNoData", write.Message);
+        }
     }
 }

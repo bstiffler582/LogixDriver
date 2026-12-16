@@ -13,7 +13,8 @@
 | Lookup (`ResolvePathAsync`, `TagList.Find`) | `KeyNotFoundException` | unknown tag, unknown program, unknown member, index out of bounds |
 | Native operation (`TagChannel.RunNativeAsync`) | `NativeTagException` (`TagName`, `Status`, inner) | timeouts, NotFound, connection failures |
 | Encoding a write (`WriteTagBuffer`) | `ArgumentException`, `OverflowException`, `FormatException`, `InvalidCastException` | missing structure member, wrong element count, value too large, string over capacity |
-| Decoding a read (`ResolveValue`) | `NotSupportedException` | a type the driver can't represent (a size-0 placeholder `PrimitiveType`) |
+| Decoding a read (`ResolveValue`), encoding a write | `NotSupportedException` | a type the driver can't represent: a size-0 placeholder `PrimitiveType`, or an `UnresolvedType` whose template couldn't be read |
+| Member access through an `UnresolvedType` (`ResolvePathAsync`) | `NotSupportedException` | `Axis.Member` where the controller refused the axis template |
 | Shutdown / connection loss | `OperationCanceledException` | flushed while waiting for a slot |
 | Using a disposed driver | `ObjectDisposedException` | |
 
@@ -34,7 +35,8 @@ What follows from this table:
 - **`null` from a read means "no value right now"** (disconnected or connection trouble). Invalid paths always throw, so they can't be mistaken for a temporary outage.
 - **Writes don't report connection failures.** If you need to confirm a write, check `IsConnected`, subscribe to `ConnectionStateChanged`, or read the value back.
 - **`LoadTagsAsync` isn't gated by `IsConnected`**, and it doesn't trigger `RequestProbe`. Call it after a successful `TryConnectAsync` and handle its exceptions.
-- **Failed metadata reads are never cached** ([`AsyncCache`](05-concurrency-and-caching.md#asynccachetkey-tvalue)). A resolve that failed during an outage is simply retried on the next call.
+- **A refused or undecodable template doesn't fail a load.** It becomes an `UnresolvedType`, cached until `Refresh()`. In a load of everything, a program whose tag list is refused is left unloaded. Connection errors still make `LoadTagsAsync` throw. See [Type Resolution → templates that can't be used](01-type-resolution.md#step-6-template-fetch-and-build).
+- **Failed metadata reads are otherwise never cached** ([`AsyncCache`](05-concurrency-and-caching.md#asynccachetkey-tvalue)). A resolve that failed during an outage is simply retried on the next call.
 
 ### `NativeTagException.IsConnectionError`
 

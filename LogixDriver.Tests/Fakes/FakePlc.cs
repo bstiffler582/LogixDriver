@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
 using Logix.Tags;
+using libplctag;
 
 namespace LogixDriver.Tests.Fakes
 {
@@ -12,6 +13,7 @@ namespace LogixDriver.Tests.Fakes
     internal sealed class FakePlc : IRawTagReader
     {
         private readonly Dictionary<string, byte[]> responses = new();
+        private readonly Dictionary<string, Status> failures = new();
         public ConcurrentDictionary<string, int> RawReads { get; } = new();
         /// <summary>Delay before each response, so concurrent requests overlap.</summary>
         public TimeSpan Delay { get; set; } = TimeSpan.Zero;
@@ -27,6 +29,14 @@ namespace LogixDriver.Tests.Fakes
         public FakePlc Respond(string name, byte[] data)
         {
             responses[name] = data;
+            failures.Remove(name);
+            return this;
+        }
+
+        /// <summary>Reads of <paramref name="name"/> fail the way TagChannel reports a native failure.</summary>
+        public FakePlc Fail(string name, Status status)
+        {
+            failures[name] = status;
             return this;
         }
 
@@ -35,6 +45,8 @@ namespace LogixDriver.Tests.Fakes
             RawReads.AddOrUpdate(tagName, 1, (_, n) => n + 1);
             if (Delay > TimeSpan.Zero)
                 await Task.Delay(Delay);
+            if (failures.TryGetValue(tagName, out var status))
+                throw new NativeTagException(tagName, status, new Exception(status.ToString()));
             return TryGetResponse(tagName, out var data)
                 ? data
                 : throw new InvalidOperationException($"FakePlc has no response for '{tagName}'");

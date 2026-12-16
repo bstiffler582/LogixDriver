@@ -1,4 +1,5 @@
 using Logix.Tags;
+using libplctag;
 using LogixDriver.Tests.Fakes;
 using static LogixDriver.Tests.Fakes.SampleController;
 
@@ -200,19 +201,116 @@ namespace LogixDriver.Tests
         }
 
         [Fact]
-        public async Task FailedTemplateReadsAreRetried()
+        public async Task TemplateReadsLostToTheConnectionAreRetried()
         {
-            var stepTemplate = plc.TryGetResponse(StepTemplate, out var data) ? data : throw new InvalidOperationException();
-            plc.Respond(StepTemplate, Array.Empty<byte>());
+            plc.Fail(StepTemplate, Status.ErrorTimeout);
 
-            await Assert.ThrowsAnyAsync<Exception>(() => directory.ResolveAsync("Recipes[3]"));
+            var ex = await Assert.ThrowsAsync<NativeTagException>(() => directory.ResolveAsync("Recipes[3]"));
+            Assert.True(ex.IsConnectionError);
 
-            plc.Respond(StepTemplate, stepTemplate);
+            plc.Respond(StepTemplate, StepTemplateBytes());
             var tag = await directory.ResolveAsync("Recipes[3]");
 
             Assert.True(((StructType)tag.Type.ElementType!).IsClosureResolved);
+            Assert.IsType<StructType>(StepMember(tag).Type.ElementType);
             Assert.Equal(2, plc.ReadsOf(StepTemplate));
             Assert.Equal(1, plc.ReadsOf(RecipeTemplate));
         }
+
+        [Fact]
+        public async Task RefusedTemplateDoesNotFailTheLoad()
+        {
+            // e.g. a source-protected AOI: the controller answers the template request with CIP 0x18/0x1C
+            plc.Fail(StepTemplate, Status.ErrorNoData);
+
+            await directory.LoadAsync();
+
+            var loaded = directory.GetLoadedTags();
+            var allTags = loaded.OfType<TagInfo>().Concat(loaded.OfType<ProgramInfo>().Single().Tags!).ToList();
+            Assert.All(allTags, t => Assert.True(t.Type.IsResolved));
+
+            var recipe = (StructType)allTags.First(t => t.Name == "Recipes").Type.ElementType!;
+            Assert.True(recipe.IsClosureResolved);
+            var step = Assert.IsType<UnresolvedType>(recipe.GetMember("Step")!.Type.ElementType);
+            Assert.Equal(StepId, step.Id);
+            Assert.Contains("ErrorNoData", step.Reason);
+        }
+
+        [Fact]
+        public async Task RefusedTemplateFailsOnlyThePathsThatNeedIt()
+        {
+            plc.Fail(StepTemplate, Status.ErrorNoData);
+
+            var temp = await directory.ResolveAsync("Recipes[3].Temp");
+            var step = await directory.ResolveAsync("Recipes[3].Step");
+            var ex = await Assert.ThrowsAsync<NotSupportedException>(() => directory.ResolveAsync("Recipes[3].Step.Target"));
+
+            Assert.Equal("REAL", temp.Type.ElementType!.Name);
+            Assert.IsType<UnresolvedType>(step.Type.ElementType);
+            Assert.Contains("ErrorNoData", ex.Message);
+        }
+
+        [Fact]
+        public async Task RefusedTemplateIsRememberedUntilRefresh()
+        {
+            plc.Fail(StepTemplate, Status.ErrorNoData);
+
+            await directory.LoadAsync();
+            await directory.LoadAsync();
+            await directory.ResolveAsync("Recipes[3].Step");
+            Assert.Equal(1, plc.ReadsOf(StepTemplate));
+
+            plc.Respond(StepTemplate, StepTemplateBytes());
+            directory.Refresh();
+            var tag = await directory.ResolveAsync("Recipes[3].Step");
+
+            Assert.IsType<StructType>(tag.Type.ElementType);
+            Assert.Equal(2, plc.ReadsOf(StepTemplate));
+        }
+
+        [Fact]
+        public async Task UndecodableTemplateDoesNotFailTheLoad()
+        {
+            plc.Respond(StepTemplate, Array.Empty<byte>());
+
+            await directory.LoadAsync();
+            var tag = await directory.ResolveAsync("Recipes[3]");
+
+            var step = Assert.IsType<UnresolvedType>(StepMember(tag).Type.ElementType);
+            Assert.Contains("couldn't be decoded", step.Reason);
+        }
+
+        [Fact]
+        public async Task UnlistedProgramStaysUnloadedWithoutFailingTheLoad()
+        {
+            plc.Fail("Program:Main.@tags", Status.ErrorNoData);
+
+            await directory.LoadAsync();
+
+            var loaded = directory.GetLoadedTags();
+            Assert.False(loaded.OfType<ProgramInfo>().Single().IsLoaded);
+            Assert.All(loaded.OfType<TagInfo>(), t => Assert.True(t.Type.IsResolved));
+        }
+
+        [Fact]
+        public async Task UnlistedProgramNamedInAFilterThrows()
+        {
+            plc.Fail("Program:Main.@tags", Status.ErrorNoData);
+
+            await Assert.ThrowsAsync<NativeTagException>(() => directory.LoadAsync(new[] { "Program:Main" }));
+        }
+
+        [Fact]
+        public async Task LoadLostToTheConnectionThrows()
+        {
+            plc.Fail("Program:Main.@tags", Status.ErrorTimeout);
+
+            await Assert.ThrowsAsync<NativeTagException>(() => directory.LoadAsync());
+        }
+
+        private static Member StepMember(ResolvedTag tag) => ((StructType)tag.Type.ElementType!).GetMember("Step")!;
+
+        private static byte[] StepTemplateBytes() =>
+            SampleController.Create().TryGetResponse(StepTemplate, out var data) ? data : throw new InvalidOperationException();
     }
 }

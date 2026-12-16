@@ -84,8 +84,8 @@ namespace Logix.Tags
             var filter = paths?.ToList();
             var loads = filter is null || filter.Count == 0
                 ? controller.Tags.Select(t => types.ResolveClosureAsync(t.Type))
-                    .Concat(controller.Programs.Select(LoadProgramAsync))
-                : filter.Select(path => IsProgramName(path) ? LoadProgramAsync(path) : ResolveAsync(path));
+                    .Concat(controller.Programs.Select(p => LoadProgramAsync(p, skipUnlisted: true)))
+                : filter.Select(path => IsProgramName(path) ? LoadProgramAsync(path, skipUnlisted: false) : ResolveAsync(path));
 
             await Task.WhenAll(loads).ConfigureAwait(false);
         }
@@ -111,9 +111,22 @@ namespace Logix.Tags
             types.Clear();
         }
 
-        private async Task LoadProgramAsync(string program)
+        /// <param name="skipUnlisted">
+        /// for a load of everything: a program the controller won't list stays unloaded
+        /// (<see cref="ProgramInfo.Tags"/> is null, retried on the next load) instead of failing the
+        /// load. A program named in a filter still throws.
+        /// </param>
+        private async Task LoadProgramAsync(string program, bool skipUnlisted)
         {
-            var list = await GetProgramTagListAsync(program).ConfigureAwait(false);
+            TagList list;
+            try
+            {
+                list = await GetProgramTagListAsync(program).ConfigureAwait(false);
+            }
+            catch (NativeTagException ex) when (skipUnlisted && !ex.IsConnectionError)
+            {
+                return;
+            }
             await Task.WhenAll(list.Tags.Select(t => types.ResolveClosureAsync(t.Type))).ConfigureAwait(false);
         }
 
@@ -155,7 +168,10 @@ namespace Logix.Tags
                 {
                     if (type.IsArray)
                         throw new ArgumentException($"'{path}': '{memberName}' is a member access on an array; index it first.");
-                    if (await types.ResolveAsync(type).ConfigureAwait(false) is not StructType structType)
+                    var elementType = await types.ResolveAsync(type).ConfigureAwait(false);
+                    if (elementType is UnresolvedType unresolved)
+                        throw new NotSupportedException($"'{path}': the template of {unresolved.Name} couldn't be read, so its members are unknown. {unresolved.Reason}");
+                    if (elementType is not StructType structType)
                         throw new KeyNotFoundException($"'{path}': {type} has no members.");
 
                     var member = structType.GetMember(memberName)

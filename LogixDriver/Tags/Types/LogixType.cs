@@ -38,6 +38,16 @@ namespace Logix.Tags
         public const int LengthBytes = 4;
     }
 
+    /// <summary>
+    /// A structure whose template the controller wouldn't describe, e.g. a source-protected AOI or a
+    /// motion type answering the template request with CIP 0x18/0x1C (libplctag ErrorNoData). It
+    /// stands in for the real type so one such template doesn't fail a whole load: tags of this type
+    /// can be browsed but have no members, and can't be read or written. Re-read after
+    /// <see cref="ITagDirectory.Refresh"/>.
+    /// </summary>
+    /// <param name="Reason">why the template couldn't be used, e.g. the native error</param>
+    public sealed record UnresolvedType(ushort Id, string Reason) : LogixType($"Struct(0x{Id:X3})", 0);
+
     /// <summary>A UDT or predefined structure (TIMER, COUNTER, ...), built from its template.</summary>
     public sealed record StructType : LogixType
     {

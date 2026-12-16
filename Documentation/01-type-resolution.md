@@ -57,6 +57,10 @@ classDiagram
         GetMember(name) Member?
         bool IsClosureResolved
     }
+    class UnresolvedType {
+        ushort Id
+        string Reason
+    }
     class Member {
         string Name
         TypeRef Type
@@ -67,6 +71,7 @@ classDiagram
     LogixType <|-- PrimitiveType
     LogixType <|-- StringType
     LogixType <|-- StructType
+    LogixType <|-- UnresolvedType
     StructType *-- Member
     Member --> TypeRef
 ```
@@ -234,6 +239,15 @@ In [`TypeResolver`](../LogixDriver/Tags/Types/TypeResolver.cs):
    - **String detection.** A structure with exactly two members, `DINT LEN` followed by `SINT[n] DATA`, becomes `StringType(Capacity: n)`. This covers `STRING` and user-defined string types. Everything else becomes `StructType`.
 5. `type.Resolve(structType)` sets the shared `TypeRef`.
 
+**Templates that can't be used.** Some templates are refused by the controller. Source-protected AOIs and some motion types can answer the template request with CIP 0x18/0x1C, which libplctag reports as `ErrorNoData`. Others may not decode. Either way, `FetchAsync` returns an `UnresolvedType(Id, Reason)` in place of the structure, and caches it until `Refresh()`. The result:
+
+- The tag or member is still listed, and `IsResolved` is true.
+- A path through it to a member throws `NotSupportedException`, with the reason.
+- Reading or writing a value that contains it throws `NotSupportedException`.
+- Everything else, including sibling members, loads and reads normally.
+
+A `NativeTagException` with `IsConnectionError` is not about the template, so it still throws and isn't cached.
+
 ### Step 7: Closure
 
 `ResolveClosureAsync` recurses into each member's `TypeRef`, all at once with `Task.WhenAll`. Each structure's closure is run once, deduplicated by the `closures` cache keyed by template id. When it finishes, `MarkClosureResolved()` sets a flag so later checks return immediately. Here `nTest` and `bTest` are primitives that were resolved at construction, so the closure completes without further reads.
@@ -276,7 +290,7 @@ Controller traffic: **`@tags` + `@udt/291`**. After that, resolving `MyUDT` cost
 
 `Driver.LoadTagsAsync(filter)` calls `TagDirectory.LoadAsync`, which uses the same caches:
 
-- **No filter (null or empty):** reads `@tags`, runs `ResolveClosureAsync` on every controller tag, and loads every program by reading its tag list and resolving the closure of each of its tags.
+- **No filter (null or empty):** reads `@tags`, runs `ResolveClosureAsync` on every controller tag, and loads every program by reading its tag list and resolving the closure of each of its tags. If the controller won't list a program (a non-connection `NativeTagException`), that program stays unloaded (`Tags` is null) and is tried again on the next load; the rest of the load goes on.
 - **Filter entries:**
   - A bare program name (`Program:HMI_A`) loads that whole program.
   - Anything else goes through `ResolveAsync(path)`. This resolves only that path's closure, and caches the path so later reads skip resolution.
