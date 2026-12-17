@@ -92,8 +92,14 @@ namespace Logix.Tags
 
             if (!tag.IsInitialized)
                 await RunNativeAsync(tag, tag.InitializeAsync).ConfigureAwait(false);
-            await RunNativeAsync(tag, () => operation(tag)).ConfigureAwait(false);
-            return tag.GetBuffer();
+            // the buffer is fetched inside the wrapper, so a failure to get it names the tag
+            var data = Array.Empty<byte>();
+            await RunNativeAsync(tag, async () =>
+            {
+                await operation(tag).ConfigureAwait(false);
+                data = tag.GetBuffer();
+            }).ConfigureAwait(false);
+            return data;
         }
 
         /// <summary>Runs a native operation, recording activity on success and wrapping failures.</summary>

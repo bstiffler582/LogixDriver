@@ -52,7 +52,10 @@ namespace Logix.Tags
         public Task InitializeAsync(CancellationToken ct = default) => tag.InitializeAsync(ct);
         public Task ReadAsync(CancellationToken ct = default) => tag.ReadAsync(ct);
         public Task WriteAsync(CancellationToken ct = default) => tag.WriteAsync(ct);
-        public byte[] GetBuffer() => tag.GetBuffer();
+        // A read that succeeds with no payload (e.g. the @tags of a program with no tags, such as a
+        // folder program) leaves libplctag without a data buffer, and getting its bytes then fails
+        // with ErrorNoData. Zero bytes is the right answer there.
+        public byte[] GetBuffer() => tag.GetSize() == 0 ? Array.Empty<byte>() : tag.GetBuffer();
 
         public void SetBuffer(byte[] buffer)
         {
